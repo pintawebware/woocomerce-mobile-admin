@@ -54,6 +54,7 @@ class WMAFunctionsClass
     protected function getOrderHistory($id)
     {
         global $wpdb;
+        $id = (int) $id;
         $sql = "SELECT comment_date, comment_content FROM {$wpdb->comments} WHERE comment_post_ID = %s 
             AND comment_type='order_note' ORDER BY comment_date DESC ";
         $sql = sprintf($sql, $id);
@@ -105,18 +106,18 @@ class WMAFunctionsClass
         $wpdb->query($sql);
     }
 
-    protected function updateUserDeviceToken($old, $new)
+    protected function updateUserDeviceToken($old, $new, $user_id)
     {
         global $wpdb;
-        $sql = "SELECT * FROM {$wpdb->prefix}user_device  WHERE  device_token = %s";
-        $query = $wpdb->prepare($sql, $old);
+        $sql = "SELECT * FROM {$wpdb->prefix}user_device  WHERE  device_token = %s AND user_id = %d";
+        $query = $wpdb->prepare($sql, $old, $user_id);
         $res = $wpdb->get_row($query, ARRAY_A);
         if (!$res)
             return false;
 
-        $sql = "UPDATE {$wpdb->prefix}user_device SET device_token = %s WHERE device_token = %s";
+        $sql = "UPDATE {$wpdb->prefix}user_device SET device_token = %s WHERE device_token = %s AND user_id = %d";
         $wpdb->query($wpdb->prepare(
-            $sql, $new, $old
+            $sql, $new, $old, $user_id
         ));
 
         return true;
@@ -128,6 +129,7 @@ class WMAFunctionsClass
     protected function getOrdersDeliveryInfo($order_id)
     {
         global $wpdb;
+        $order_id = (int) $order_id;
 
         /**
          *
@@ -217,6 +219,16 @@ class WMAFunctionsClass
         }
 
         global $wpdb;
+        // Everything below is put into the SQL with sprintf: escape strings, cast numbers.
+        $fio = is_scalar($fio) ? esc_sql($wpdb->esc_like((string) $fio)) : '';
+        $date_min = is_scalar($date_min) ? esc_sql((string) $date_min) : '';
+        $date_max = is_scalar($date_max) ? esc_sql((string) $date_max) : '';
+        $order_status_id = is_scalar($order_status_id) ? esc_sql((string) $order_status_id) : '';
+        $min_price = is_scalar($min_price) ? (float) $min_price : 0;
+        $max_price = is_scalar($max_price) ? (float) $max_price : 0;
+        $order_id = is_scalar($order_id) ? (int) $order_id : 0;
+        $page = max(1, (int) $page);
+        $limit = max(1, (int) $limit);
         $sql_total_products = "SELECT SUM(meta_items_qty.meta_value)
             FROM {$wpdb->prefix}woocommerce_order_items AS order_items
             LEFT JOIN {$wpdb->prefix}woocommerce_order_itemmeta AS meta_items_qty 
@@ -276,7 +288,7 @@ class WMAFunctionsClass
         $query_where_parts[] = " posts.post_type = 'shop_order' ";
 
         if (!empty($this->status_list_hide)) {
-            $query_where_parts[] = " posts.post_status NOT IN ( '" . implode($this->status_list_hide, "', '") . "' ) ";
+            $query_where_parts[] = " posts.post_status NOT IN ( '" . implode("', '", $this->status_list_hide) . "' ) ";
         }
 
         if ($date_min) {
@@ -291,10 +303,10 @@ class WMAFunctionsClass
 
         if ($fio) {
             $query_where_parts[] = sprintf(
-                " first_name.meta_value LIKE '%%%s%%' 
+                " (first_name.meta_value LIKE '%%%s%%' 
                 OR last_name.meta_value LIKE '%%%s%%' 
                 OR users.display_name LIKE '%%%s%%' 
-                OR customer_email.meta_value LIKE '%%%s%%' ",
+                OR customer_email.meta_value LIKE '%%%s%%') ",
                 $fio,
                 $fio,
                 $fio,
@@ -386,12 +398,13 @@ class WMAFunctionsClass
     protected function get_total_order($user_id = 0)
     {
         global $wpdb;
+        $user_id = (int) $user_id;
         $query = "SELECT DISTINCT posts.ID FROM `{$wpdb->posts}` AS posts
                     LEFT JOIN `{$wpdb->postmeta}` AS meta ON posts.ID = meta.post_id
                     WHERE meta.meta_key = '_customer_user'
                     AND posts.post_type = 'shop_order' AND meta.meta_value = %s";
         if (!empty($this->status_list_hide)) {
-            $query .= " AND posts.post_status NOT IN ( '" . implode($this->status_list_hide, "', '") . "' )";
+            $query .= " AND posts.post_status NOT IN ( '" . implode("', '", $this->status_list_hide) . "' )";
         }
 
         $query = sprintf($query, $user_id);
@@ -424,6 +437,9 @@ class WMAFunctionsClass
         $sort_by = wma_filterNull($_REQUEST['sort'], 'id');
 
         global $wpdb;
+        $fio = is_scalar($fio) ? esc_sql($wpdb->esc_like((string) $fio)) : '';
+        $page = max(1, (int) $page);
+        $limit = max(1, (int) $limit);
         $query_where_parts = array();
 
         $fields = "SELECT DISTINCT 
@@ -538,6 +554,7 @@ class WMAFunctionsClass
      */
     protected function getProductsByID($id)
     {
+        $id = (int) $id;
         if (!$id) return false;
 
         global $wpdb;
@@ -551,7 +568,7 @@ class WMAFunctionsClass
         $query_where_parts[] = sprintf(" posts.post_type = 'product'  and posts.ID = %s", $id);
 
         if (!empty($this->status_list_hide)) {
-            $query_where_parts[] = " posts.post_status NOT IN ( '" . implode($this->status_list_hide, "', '") . "' )";
+            $query_where_parts[] = " posts.post_status NOT IN ( '" . implode("', '", $this->status_list_hide) . "' )";
         }
 
         if (!empty($query_where_parts)) {
@@ -807,6 +824,9 @@ class WMAFunctionsClass
         $name = wma_filterNull($_REQUEST['name'], '');
 
         global $wpdb;
+        $name = is_scalar($name) ? esc_sql($wpdb->esc_like((string) $name)) : '';
+        $page = max(1, (int) $page);
+        $limit = max(1, (int) $limit);
         $query_where_parts = array();
 
         $query_products = "SELECT DISTINCT 
@@ -818,7 +838,7 @@ class WMAFunctionsClass
         $query_where_parts[] = " posts.post_type = 'product' ";
 
         if (!empty($this->status_list_hide)) {
-            $query_where_parts[] = " posts.post_status NOT IN ( '" . implode($this->status_list_hide, "', '") . "' )";
+            $query_where_parts[] = " posts.post_status NOT IN ( '" . implode("', '", $this->status_list_hide) . "' )";
         }
         if ($name)
             $query_where_parts[] = sprintf(" posts.post_title LIKE '%%%s%%' ", $name);
@@ -866,6 +886,7 @@ class WMAFunctionsClass
      */
     protected function getOrderProducts($order_id)
     {
+        $order_id = (int) $order_id;
         global $wpdb;
         $query_where_parts = array();
 
@@ -898,7 +919,7 @@ class WMAFunctionsClass
         $query_where_parts[] = " posts.post_type = 'shop_order' ";
 
         if (!empty($this->status_list_hide)) {
-            $query_where_parts[] = " posts.post_status NOT IN ( '" . implode($this->status_list_hide, "', '") . "' )";
+            $query_where_parts[] = " posts.post_status NOT IN ( '" . implode("', '", $this->status_list_hide) . "' )";
         }
 
         if ($order_id) {
@@ -1019,19 +1040,44 @@ class WMAFunctionsClass
         return $statuses[$status];
     }
 
+    /** user_id of the token that passed valid(), 0 before. */
+    protected $api_user_id = 0;
+
     public function valid()
     {
-        $error = 0;
-        if (!wma_filterNull($_REQUEST['token']) || !$this->issetToken($_REQUEST['token'])) {
-            $error = 'You need to be logged!';
+        global $wpdb;
+        $token = isset($_REQUEST['token']) ? $_REQUEST['token'] : '';
+        if (!is_string($token) || $token === '') {
+            return 'You need to be logged!';
         }
-        return $error;
+        $row = $wpdb->get_row($wpdb->prepare(
+            "SELECT user_id, token FROM {$wpdb->prefix}user_token WHERE token = %s",
+            $token
+        ), ARRAY_A);
+        // SQL string equality ignores case and trailing spaces: compare the real value.
+        // A token of a user who was deleted or lost the shop-manager role is dead.
+        if (!$row || !hash_equals((string) $row['token'], $token) || !self::can_use_api((int) $row['user_id'])) {
+            return 'You need to be logged!';
+        }
+        $this->api_user_id = (int) $row['user_id'];
+        return 0;
+    }
+
+    /**
+     * Only an account that may manage the shop gets an API token. A storefront customer
+     * has a WordPress account too and used to get full access to orders and clients.
+     */
+    public static function can_use_api($user_id)
+    {
+        return $user_id > 0 && user_can((int) $user_id, 'manage_woocommerce');
     }
 
     protected static function check_auth($username, $pass)
     {
         global $wpdb;
-//        $wp_hasher = new PasswordHash(8, TRUE);
+        if (!is_string($username) || !is_string($pass) || $username === '') {
+            return false;
+        }
 
         $sql = "SELECT ID, user_login, user_pass FROM $wpdb->users WHERE user_login = %s";
 
@@ -1039,8 +1085,10 @@ class WMAFunctionsClass
 
         $user = $wpdb->get_row($query, ARRAY_A);
 
-//        if ($wp_hasher->CheckPassword($pass, $user['user_pass'])) {
-        if (wp_check_password($pass, $user['user_pass'])) {
+        if ($user && wp_check_password($pass, $user['user_pass'], $user['ID'])) {
+            if (!self::can_use_api($user['ID'])) {
+                return false;
+            }
             if (is_multisite()) {
                 if (in_array($user['user_login'], get_super_admins())) {
                     return $user;
@@ -1222,6 +1270,9 @@ class WMAFunctionsClass
 
     public function ChangeOrderDelivery($address, $city, $order_id)
     {
+        $order_id = (int) $order_id;
+        $address = is_scalar($address) ? (string) $address : '';
+        $city = is_scalar($city) ? (string) $city : false;
         $type = 'update';
 
         global $wpdb;
@@ -1302,25 +1353,25 @@ class WMAFunctionsClass
                 return false;
                 break;
         }
-        $updateStrAdr = sprintf($updateStr1,
+        $updateStrAdr = $wpdb->prepare($updateStr1,
             $addr, '_shipping_address_index', $order_id);
 
         $wpdb->query($updateStrAdr);
 
         if ($city) {
-            $updateStrCity = sprintf($updateStr1,
+            $updateStrCity = $wpdb->prepare($updateStr1,
                 $city, '_shipping_city', $order_id);
             $wpdb->query($updateStrCity);
         }
 
         if ($addressExpl):
-            $updateStrStreet = sprintf($updateStr1,
+            $updateStrStreet = $wpdb->prepare($updateStr1,
                 $addressExpl, '_shipping_address_1', $order_id);
             $wpdb->query($updateStrStreet);
         endif;
 
 #         if ($flat):
-        $updateStrFl = sprintf($updateStr1,
+        $updateStrFl = $wpdb->prepare($updateStr1,
             $flat, '_shipping_address_2', $order_id);
         $wpdb->query($updateStrFl);
 #         endif;
@@ -1358,7 +1409,7 @@ class WMAFunctionsClass
                     AND posts.post_type = 'shop_order'";
 
         if (!empty($this->status_list_hide)) {
-            $sql .= " AND posts.post_status NOT IN ( '" . implode($this->status_list_hide, "', '") . "' )";
+            $sql .= " AND posts.post_status NOT IN ( '" . implode("', '", $this->status_list_hide) . "' )";
         }
 
         $sql .= " GROUP BY order_items.order_id";
@@ -1435,7 +1486,7 @@ class WMAFunctionsClass
                     AND posts.post_type = 'shop_order'";
 
         if (!empty($this->status_list_hide)) {
-            $sql .= " AND posts.post_status NOT IN ( '" . implode($this->status_list_hide, "', '") . "' )";
+            $sql .= " AND posts.post_status NOT IN ( '" . implode("', '", $this->status_list_hide) . "' )";
         }
 
         $sql = $wpdb->prepare($sql, $id);
@@ -1449,21 +1500,6 @@ class WMAFunctionsClass
         $orders_total['c_orders_count'] = $orders_total['c_orders_count'];
 
         return $orders_total;
-    }
-
-    protected function getUserDevices($user_id, $dev_token, $os)
-    {
-        global $wpdb;
-        $res = $wpdb->query(
-            $wpdb->prepare("SELECT * 
-                                      FROM {$wpdb->prefix}user_device 
-                                      WHERE user_id=%s 
-                                      AND device_token=%s
-                                      AND os_type=%s",
-                $user_id, $dev_token, $os
-            )
-        );
-        return $res;
     }
 
     public function getAllUserDevices()
@@ -1510,7 +1546,7 @@ class WMAFunctionsClass
         return $res->token;
     }
 
-    protected static function woocommerce_pinta_activation()
+    public static function woocommerce_pinta_activation()
     {
         if (!current_user_can('activate_plugins')) {
             return;
@@ -1526,11 +1562,11 @@ class WMAFunctionsClass
     {
         global $wpdb;
 # удаляем таблицы, если были созданы раннее
-        $sql = "DROP TABLE IF EXISTS {$wpdb->prefix}user_token, {$wpdb->prefix}user_token";
+        $sql = "DROP TABLE IF EXISTS {$wpdb->prefix}user_token, {$wpdb->prefix}user_device";
         $wpdb->query($sql);
     }
 
-    protected static function woocommerce_pinta_deactivate()
+    public static function woocommerce_pinta_deactivation()
     {
         if (!current_user_can('activate_plugins')) {
             return;
@@ -1539,10 +1575,9 @@ class WMAFunctionsClass
         check_admin_referer("deactivate-plugin_{$plugin}");
 
 #         remove_action('woocommerce_order_status_changed', 'pinta_push_change_status');
-
     }
 
-    protected static function woocommerce_pinta_uninstall()
+    public static function woocommerce_pinta_uninstall()
     {
         if (!current_user_can('activate_plugins')) {
             return;
@@ -1558,26 +1593,159 @@ class WMAFunctionsClass
 # exit( var_dump( $_GET ) );
     }
 
-    public function sendCurl($fields)
+    public function createMessageIos($msg_data) {
+        return [
+            'notification' => [
+                'title' => get_site_url(),
+                'body'=> $msg_data['body']
+            ],
+            'apns' => [
+                'headers' => [
+                    'apns-priority' => '10',
+                ],
+                'payload' => [
+                    'aps' => [
+                        'alert' => [
+                          'title' => get_site_url(),
+                          'body'=> $msg_data['body']
+                        ],
+                        'sound' => 'default',
+                        'content-available' => 1,
+                        'mutable-content' => 1,
+                    ],
+                ],
+            ],   
+            'data' => [
+                $msg_data['action'] => json_encode($msg_data['data']),
+                'event_type' => $msg_data['action']
+            ]
+        ];
+    }
+
+    public function createMessageAndroid($msg_data) {
+        return [
+            'notification' => [
+                'title' => get_site_url(),
+                'body'=> $msg_data['body']
+            ],
+            'android' => [
+                'priority' => 'high',
+            ],
+            'data' => [
+                $msg_data['action'] => json_encode($msg_data['data']),
+                'event_type' => $msg_data['action']
+            ]
+        ];
+    }
+
+    private function getApiAccessKey()
     {
-        $API_ACCESS_KEY = 'AAAAlhKCZ7w:APA91bFe6-ynbVuP4ll3XBkdjar_qlW5uSwkT5olDc02HlcsEzCyGCIfqxS9JMPj7QeKPxHXAtgjTY89Pv1vlu7sgtNSWzAFdStA22Ph5uRKIjSLs5z98Y-Z2TCBN3gl2RLPDURtcepk';
-        $headers = array
-        (
-            'Authorization: key=' . $API_ACCESS_KEY,
-            'Content-Type: application/json'
-        );
+        // Pinta push-service key: not published. Define WMA_PINTA_API_KEY in wp-config.php (ask Pinta Web Ware) to enable push.
+        return defined('WMA_PINTA_API_KEY') ? (string) WMA_PINTA_API_KEY : '';
+    }
+
+    public function getUserDevices() {
+        $base_url = get_site_url();
+        $url = 'https://us-central1-pinta-7691f.cloudfunctions.net/getFcmTokens?url=' . $base_url;
+        $user_devices = [];
+
+        $headers = [
+            'Content-Type: application/json',
+            'Authorization: Bearer ' . $this->getApiAccessKey()
+        ];
 
         $ch = curl_init();
-        curl_setopt($ch, CURLOPT_URL, 'https://fcm.googleapis.com/fcm/send');
+        curl_setopt($ch, CURLOPT_URL, $url);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        $response = curl_exec($ch);
+        curl_close($ch);
+
+        $result = json_decode($response, true);
+        if (isset($result['success']) && $result['success'] && isset($result['data']['devices'])) {
+            foreach ($result['data']['devices'] as $device) {
+                $user_devices[] = [
+                    'device_id' => $device['deviceId'],
+                    'device_model' => $device['deviceName'],
+                    'device_token' => $device['fcmToken'],
+                    'device_platform' => $device['platform'],
+                    'created_at' => explode('.', $device['createdAt'])[0]
+                ];
+            }
+        }
+
+        return $user_devices;
+    }
+
+    public function deleteDevice($device_id)
+    {
+        $url = 'https://us-central1-pinta-7691f.cloudfunctions.net/deleteDevice?deviceId=' . $device_id;
+
+        $headers = [
+            'Content-Type: application/json',
+            'Authorization: Bearer ' . $this->getApiAccessKey()
+        ];
+
+        $ch = curl_init();
+        curl_setopt($ch, CURLOPT_URL, $url);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        $response = curl_exec($ch);
+        curl_close($ch);
+        $result = json_decode($response, true);
+
+        if (isset($result['success']) && $result['success'] == true) {
+            return true;
+        }
+
+        return false;
+    }
+
+    public function getAccessToken() {
+        $url = 'https://us-central1-pinta-7691f.cloudfunctions.net/getAccessToken';
+
+        $headers = [
+            'Content-Type: application/json',
+            'Authorization: Bearer ' . $this->getApiAccessKey()
+        ];
+
+        $ch = curl_init();
+        curl_setopt($ch, CURLOPT_URL, $url);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        $response = curl_exec($ch);
+        curl_close($ch);
+
+        $data = json_decode($response, true);
+        if (isset($data['accessToken']) && $data['accessToken']) {
+            $access_token = $data['accessToken'];
+        } else {
+            $access_token = null;   
+        }
+    
+        return $access_token;
+    }
+
+    public function sendCurl($fields, $access_token)
+    {
+        $project_id = 'pinta-7691f';
+
+        $headers = [
+            'Content-Type: application/json',
+            'Authorization: Bearer ' . $access_token
+        ];
+    
+        $ch = curl_init('https://fcm.googleapis.com/v1/projects/' . $project_id . '/messages:send');
+    
         curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
         curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, false);
+        curl_setopt($ch, CURLOPT_POST, true);
         curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($fields));
         curl_exec($ch);
         curl_close($ch);
-
-        return true;
     }
 
     /**
@@ -1869,6 +2037,8 @@ class WMAFunctionsClass
      */
     protected function setMImage($pr_id, $img_id, $only_image = false)
     {
+        $pr_id = (int) $pr_id;
+        $img_id = (int) $img_id;
         global $wpdb;
         $sql = "SELECT COUNT(*) as count, `meta_value` FROM  {$wpdb->postmeta} WHERE post_id = %s and meta_key = \"%s\"";
         $sql = sprintf($sql, $pr_id, "_thumbnail_id");
@@ -1902,6 +2072,7 @@ class WMAFunctionsClass
      */
     protected function updateProductInfo($pr_id)
     {
+        $pr_id = (int) $pr_id;
 
         global $wpdb;
 
@@ -2270,3 +2441,4 @@ function wma_delete_attachments_with_post($postid)
         }
     }
 }
+

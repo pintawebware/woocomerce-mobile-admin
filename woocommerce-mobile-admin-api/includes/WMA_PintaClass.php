@@ -17,6 +17,14 @@ class WMA_PintaClass extends WMAFunctionsClass
         $this->check_db();
         $type = wma_filterNull($_GET['route']);
 
+        // Ids and paging values are integers. Several handlers checked (int) and then passed the
+        // raw string on into SQL, so cast them once here, before any handler runs.
+        foreach (['order_id', 'product_id', 'client_id', 'category_id', 'image_id', 'page', 'limit'] as $key) {
+            if (isset($_REQUEST[$key])) {
+                $_REQUEST[$key] = is_scalar($_REQUEST[$key]) ? (int) $_REQUEST[$key] : 0;
+            }
+        }
+
         switch ($type) {
             case 'login':
                 $this->login();
@@ -147,7 +155,7 @@ class WMA_PintaClass extends WMAFunctionsClass
 
         $token = $this->getUserToken($user['ID']);
         if (!isset($token)) {
-            $token = md5(mt_rand());
+            $token = bin2hex(random_bytes(16)); // 32 chars: fits user_token.token VARCHAR(32)
             $this->setUserToken($user['ID'], $token);
         }
 
@@ -190,18 +198,24 @@ class WMA_PintaClass extends WMAFunctionsClass
      */
     private function deletedevicetoken()
     {
-        if (wma_filterNull($_REQUEST['old_token'])) {
+        // Was open to anyone: a device token is only managed by its logged-in owner.
+        $error = $this->valid();
+        if ($error) {
+            echo json_encode(['version' => self::PLUGIN_VERSION, 'error' => $error, 'status' => false]);
+            die;
+        }
+        if (wma_filterNull($_REQUEST['old_token']) && is_string($_REQUEST['old_token'])) {
             $old_token = $_REQUEST['old_token'];
 
             global $wpdb;
-            $sql = "SELECT * FROM {$wpdb->prefix}user_device  WHERE  device_token = %s";
-            $query = $wpdb->prepare($sql, $old_token);
+            $sql = "SELECT * FROM {$wpdb->prefix}user_device  WHERE  device_token = %s AND user_id = %d";
+            $query = $wpdb->prepare($sql, $old_token, $this->api_user_id);
             $isset_for_deleting = $wpdb->query($query);
 
             if ($isset_for_deleting) {
-                $sql = "DELETE FROM {$wpdb->prefix}user_device  WHERE  device_token = %s";
+                $sql = "DELETE FROM {$wpdb->prefix}user_device  WHERE  device_token = %s AND user_id = %d";
                 $wpdb->query($wpdb->prepare(
-                    $sql, $old_token
+                    $sql, $old_token, $this->api_user_id
                 ));
                 echo json_encode([
                     'version' => self::PLUGIN_VERSION,
@@ -256,9 +270,15 @@ class WMA_PintaClass extends WMAFunctionsClass
      */
     private function updatedevicetoken()
     {
-
-        if (wma_filterNull($_REQUEST['old_token']) && wma_filterNull($_REQUEST['new_token'])) {
-            $updated = $this->updateUserDeviceToken($_REQUEST['old_token'], $_REQUEST['new_token']);
+        // Was open to anyone: anybody knowing a device token could redirect its pushes.
+        $error = $this->valid();
+        if ($error) {
+            echo json_encode(['version' => self::PLUGIN_VERSION, 'error' => $error, 'status' => false]);
+            die;
+        }
+        if (wma_filterNull($_REQUEST['old_token']) && wma_filterNull($_REQUEST['new_token'])
+            && is_string($_REQUEST['old_token']) && is_string($_REQUEST['new_token'])) {
+            $updated = $this->updateUserDeviceToken($_REQUEST['old_token'], $_REQUEST['new_token'], $this->api_user_id);
             if ($updated) {
                 echo json_encode(['version' => self::PLUGIN_VERSION, 'status' => true]);
                 die;
@@ -776,55 +796,97 @@ class WMA_PintaClass extends WMAFunctionsClass
      * @apiParam {ID} order_id unique order id.
      *
      * @apiSuccess {Number} version  Current API version.
-     * @apiSuccess {Url} image  Picture of the product.
-     * @apiSuccess {Number} quantity  Quantity of the product.
-     * @apiSuccess {String} name     Name of the product.
-     * @apiSuccess {Number} Price  Price of the product.
-     * @apiSuccess {Number} total_order_price  Total sum of the order.
-     * @apiSuccess {Number} total_price  Sum of product's prices.
-     * @apiSuccess {String} currency_code  currency of the order.
-     * @apiSuccess {Number} shipping_price  Cost of the shipping.
-     * @apiSuccess {Number} total  Total order sum.
-     * @apiSuccess {Number} product_id  unique product id.
+     * @apiSuccess {Array[]} products Products list
+     * @apiSuccess {String} products.name     Name of the product.
+     * @apiSuccess {String} products.model     Model of the product.
+     * @apiSuccess {Number} products.quantity  Quantity of the product.
+     * @apiSuccess {Number} products.price  Price of the product.
+     * @apiSuccess {Number} products.discount_price  Discount price of the product.
+     * @apiSuccess {Number} products.discount  Discount of the product.
+     * @apiSuccess {Array[]} products.options  Options of the product.
+     * @apiSuccess {Array[]} products.options.general  General options of the product.
+     * @apiSuccess {Number} products.options.general.option_id  Option id
+     * @apiSuccess {String} products.options.general.option_name  Option_name
+     * @apiSuccess {Number} products.options.general.option_value_id  Option value id
+     * @apiSuccess {String} products.options.general.option_value_name  Option value name
+     * @apiSuccess {Array[]} products.options.individual  Individual options of the product.
+     * @apiSuccess {Number} products.options.individual.option_id  Option id
+     * @apiSuccess {String} products.options.individual.option_name  Option_name
+     * @apiSuccess {Number} products.options.individual.option_value_id  Option value id
+     * @apiSuccess {String} products.options.individual.option_value_name  Option value name
+     * @apiSuccess {URL}    products.image Product image
+     * @apiSuccess {Array} total_order_price  Total sum of the order.
+     * @apiSuccess {Number} total_order_price.total_discount  Total discount
+     * @apiSuccess {Number} total_order_price.total_price  Total sum of the order
+     * @apiSuccess {Number} total_order_price.currency_code  Currency code
+     * @apiSuccess {Number} total_order_price.shipping_price  Shipping price
+     * @apiSuccess {Number} total_order_price.total  Total sum of the order.
      *
      * @apiSuccessExample Success-Response:
      *     HTTP/1.1 200 OK
-     * {
-     *      "response":
-     *          {
-     *              "products": [
-     *              {
-     *                  "image" : "http://opencart/image/catalog/demo/htc_touch_hd_1.jpg",
-     *                  "name" : "HTC Touch HD",
-     *                  "quantity" : 3,
-     *                  "price" : 100.00,
-     *                  "product_id" : 90,
-     *                  "discount" : 1.00,
-     *                  "discount_price" : 99.00,
-     *              },
-     *              {
-     *                  "image" : "http://opencart/image/catalog/demo/iphone_1.jpg",
-     *                  "name" : "iPhone",
-     *                  "quantity" : 1,
-     *                  "price" : 500.00,
-     *                  "product_id" : 97,
-     *                  "discount" : 10.00,
-     *                  "discount_price" : 490.00,
-     *               }
-     *            ],
-     *            "total_order_price":
-     *              {
-     *                   "total_discount": 0,
-     *                   "total_price": 2250,
-     *                   "currency_code": "RUB",
-     *                   "shipping_price": 35,
-     *                   "total": 2285
-     *               }
-     *
-     *         },
-     *      "status": true,
-     *      "version": 2.0
-     * }
+     *	{
+     *	    "version": "2.0",
+     *	    "response": {
+     *	        "products": [
+     *	            {
+     *	                "product_id": "9",
+     *	                "name": "Product",
+     *	                "model": "",
+     *	                "quantity": "4",
+     *	                "price": "2.00",
+     *	                "discount_price": "2.00",
+     *	                "discount": "321.00",
+     *	                "options": {
+     *	                    "general": [
+     *	                        {
+     *	                            "option_id": "1",
+     *	                            "option_name": "color",
+     *	                            "option_value_id": "19",
+     *	                            "option_value_name": "blue"
+     *	                        }
+     *	                    ],
+     *	                    "individual": []
+     *	                },
+     *	                "image": "http://woocommerce2.pixy.pro/wp-content/uploads/2018/01/bg_13-150x150.jpg"
+     *	            },
+     *	            {
+     *	                "product_id": "21",
+     *	                "name": "Product 2",
+     *	                "model": "",
+     *	                "quantity": "1",
+     *	                "price": "1.00",
+     *	                "discount_price": "1.00",
+     *	                "discount": "320.00",
+     *	                "options": {
+     *	                    "general": [
+     *	                        {
+     *	                            "option_id": "1",
+     *	                            "option_name": "color",
+     *	                            "option_value_id": "19",
+     *	                            "option_value_name": "blue"
+     *	                        },
+     *	                        {
+     *	                            "option_id": "1",
+     *	                            "option_name": "color",
+     *	                            "option_value_id": "20",
+     *	                            "option_value_name": "pink"
+     *	                        }
+     *	                    ],
+     *	                    "individual": []
+     *	                },
+     *	                "image": "http://woocommerce2.pixy.pro/wp-content/uploads/2018/03/цветок-150x150.jpg"
+     *	            }
+     *	        ],
+     *	        "total_order_price": {
+     *	            "total_discount": "1604.00",
+     *	            "total_price": "137.00",
+     *	            "currency_code": "GBP",
+     *	            "shipping_price": "0.00",
+     *	            "total": "137.00"
+     *	        }
+     *	    },
+     *	    "status": true
+     *	}
      *
      *
      * @apiErrorExample Error-Response:
@@ -1022,85 +1084,89 @@ class WMA_PintaClass extends WMAFunctionsClass
      * @apiSuccess {String} stock_status_name Name of stock status of the product.
      * @apiSuccess {String} status_name Name of status of the product.
      * @apiSuccess {Array} categories Array of categories of the product.
+     * @apiSuccess {Array[]} options Array of product options
+     * @apiSuccess {Array} options.general General options
+     * @apiSuccess {String} options.general.option_id Option id
+     * @apiSuccess {String} options.general.option.name Option name
+     * @apiSuccess {String} options.general.option_value_id Option value id
+     * @apiSuccess {String} options.general.option_value_name option value name
+     * @apiSuccess {Array} options.individual General options
+     * @apiSuccess {String} options.individual.option_id Option id
+     * @apiSuccess {String} options.individual.option.name Option name
+     * @apiSuccess {String} options.individual.option_value_id Option value id
+     * @apiSuccess {String} options.individual.option_value_name option value name
      *
      *
      * @apiSuccessExample Success-Response:
      *     HTTP/1.1 200 OK
-     * {
-     * "version":"2.0",
-     * "response":
-     *  {
-     *      "product_id":"28",
-     *      "name":"\u0422\u043e\u0432\u0430\u04403",
-     *      "price":"315.00",
-     *      "currency_code":"UAH",
-     *      "quantity":"978",
-     *      "sku":"ar123",
-     *      "statuses":
-     *       [
-     *              {
-     *                  "status_id":"pending",
-     *                  "name":"Pending Review"
-     *              },
-     *              {
-     *                  "status_id":"private",
-     *                  "name":"Private"
-     *              },
-     *              {
-     *                  "status_id":"publish",
-     *                  "name":"Published"
-     *              }
-     *       ],
-     *        "stock_statuses":
-     *         [
-     *              {
-     *                  "stock_status_id":"instock",
-     *                  "name":"In Stock"
-     *              },
-     *              {
-     *                  "stock_status_id":"outofstock",
-     *                  "name":"Out of Stock"
-     *              }
-     *         ],
-     *          "stock_status_name":"In Stock",
-     *          "status_name":"Published",
-     *          "categories":[
-     *           {
-     *              "category_id": "16",
-     *              "name": "Тестовая категория"
-     *           },
-     *           {
-     *              "category_id": "21",
-     *              "name": "Категория3 - Категория4"
-     *           },
-     *           {
-     *              "category_id": "24",
-     *              "name": "Категория3 - Категория7"
-     *           }
-     *           ],
-     *          "description":"\u0411\u043b\u0430 \u0431\u043b\u0430 \u0431\u043b\u0430",
-     *          "images":
-     *          [
-     *              {
-     *                  "image":"http:\/\/wordpress.local\/wp-content\/uploads\/2017\/04\/Chrysanthemum-300x300.jpg",
-     *                  "image_id":"11"
-     *              },
-     *              {
-     *                  "image":"http:\/\/wordpress.local\/wp-content\/uploads\/2017\/04\/Jellyfish-300x300.jpg",
-     *                  "image_id":13
-     *              },
-     *              {
-     *                  "image":"http:\/\/wordpress.local\/wp-content\/uploads\/2017\/04\/Koala-1-300x300.jpg",
-     *                  "image_id":29
-     *              },
-     *              {
-     *                  "image":"http:\/\/wordpress.local\/wp-content\/uploads\/2017\/04\/Lighthouse-1-300x300.jpg",
-     *                  "image_id":27
-     *              }
-     *          ]
-     *      },
-     *      "status":true
-     * }
+
+     *	{
+     *	    "version": "2.0",
+     *	    "response": {
+     *	        "product_id": "57",
+     *	        "name": "Product2",
+     *	        "price": "0.00",
+     *	        "currency_code": "GBP",
+     *	        "quantity": "0",
+     *	        "sku": "",
+     *	        "statuses": [
+     *	            {
+     *	                "status_id": "pending",
+     *	                "name": "Pending Review"
+     *	            },
+     *	            {
+     *	                "status_id": "private",
+     *	                "name": "Private"
+     *	            },
+     *	            {
+     *	                "status_id": "publish",
+     *	                "name": "Published"
+     *	            }
+     *	        ],
+     *	        "stock_statuses": [
+     *	            {
+     *	                "status_id": "instock",
+     *	                "name": "In Stock"
+     *	            },
+     *	            {
+     *	                "status_id": "outofstock",
+     *	                "name": "Out of Stock"
+     *	            }
+     *	        ],
+     *	        "stock_status_name": "In Stock",
+     *	        "status_name": "Published",
+     *	        "categories": [
+     *	            {
+     *	                "category_id": "16",
+     *	                "name": "Category2"
+     *	            }
+     *	        ],
+     *	        "options": {
+     *	            "general": [
+     *	                {
+     *	                    "option_id": "1",
+     *	                    "option_name": "color",
+     *	                    "option_value_id": "19",
+     *	                    "option_value_name": "blue"
+     *	                },
+     *	                {
+     *	                    "option_id": "1",
+     *	                    "option_name": "color",
+     *	                    "option_value_id": "20",
+     *	                    "option_value_name": "pink"
+     *	                }
+     *	            "individual": []
+     *	        },
+     *	        "description": "description",
+     *	        "images": [
+     *	            {
+     *	                "image": "http://woocommerce2.pixy.pro/wp-content/uploads/2018/03/mayak-300x300.png",
+     *	                "image_id": "-1"
+     *	            }
+     *	        ]
+     *	    },
+     *	    "status": true
+     *	}
      *
      *
      * @apiErrorExample Error-Response:
@@ -1752,58 +1818,32 @@ class WMA_PintaClass extends WMAFunctionsClass
      * @apiParam {String} substatus stock status of Product (_stock_status = instock wp_postmeta). Subtract Stock  (в наличии)
      * @apiParam {String} status  Product status (is publish?)
      * @apiParam {String} price  Product price
+     * @apiParam {Array} individual Individual product options
+     * @apiParam {Array} general General product options
      *
+     *
+     * @apiSuccess {Number} product_id Unique product id
+     * @apiSuccess {Array} images Product images list
+     * @apiSuccess {URL} images.image Product image URL
+     * @apiSuccess {Number} images.image_id Product image id
      * @apiSuccess {Number} version  Current API version.
      * @apiSuccess {Boolean} status  true.
      *
      * @apiSuccessExample Success-Response:
      *     HTTP/1.1 200 OK
-     * {
-     * "version": "2.0",
-     * "response": {
-     * "product_id": "157",
-     * "name": "MyProduct!!!",
-     * "price": "11.00",
-     * "currency_code": "UAH",
-     * "quantity": "5",
-     * "sku": "art12345",
-     * "statuses": [
-     * {
-     * "status_id": "pending",
-     * "name": "Pending Review"
-     * },
-     * {
-     * "status_id": "private",
-     * "name": "Private"
-     * },
-     * {
-     * "status_id": "publish",
-     * "name": "Published"
-     * }
-     * ],
-     * "stock_statuses": [
-     * {
-     * "status_id": "instock",
-     * "name": "In Stock"
-     * },
-     * {
-     * "status_id": "outofstock",
-     * "name": "Out of Stock"
-     * }
-     * ],
-     * "stock_status_name": "In Stock",
-     * "status_name": "Published",
-     * "categories": [],
-     * "description": "Big Description",
-     * "images": [
-     * {
-     * "image": "http://woocommerce.pixy.pro/wp-content/uploads/2017/07/Foreks-sovetnik-kalmar-skachat-besplatno-i-bez-registratsii-4-1.jpg",
-     * "image_id": -1
-     * }
-     * ]
-     * },
-     * "status": true
-     * }
+     *	{
+     *	    "response": {
+     *	        "product_id": "57",
+     *	        "images": [
+     *	            {
+     *	                "image": "http://woocommerce2.pixy.pro/wp-content/uploads/2018/03/mayak-300x300.png",
+     *	                "image_id": "-1"
+     *	            }
+     *	        ]
+     *	    },
+     *	    "version": "2.0",
+     *	    "status": true
+     *	}
      *
      * @apiErrorExample Error-Response:
      *
@@ -2130,3 +2170,4 @@ class WMA_PintaClass extends WMAFunctionsClass
         die;
     }
 }
+
