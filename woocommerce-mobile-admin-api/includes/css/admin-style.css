@@ -1,0 +1,41 @@
+table {
+    width: 100%; font-size: 18px; border-collapse: collapse;
+    margin-top: 10px;
+}
+
+table thead tr {
+    font-weight: bold;
+}
+
+table tr td {
+    border: 1px solid grey; padding: 8px;
+}
+
+.w-30 {
+    width: 30%;
+}
+
+.w-20 {
+    width: 20%;
+}
+
+table tr td .trash{
+    height: 15px;
+    vertical-align: middle;
+}
+
+#mobile-admin-api table tr td button.button-danger{
+    height: 37px;
+    width: 37px;
+    color: #fff;
+    background-color: #e3503e;
+    border-color: #dd3520;
+}
+
+.spinner-img {
+    height: 34px;
+}
+
+.d_none {
+    display: none;
+}

@@ -1,3 +1,11 @@
+# Security fix (2.1.1, December 2026)
+
+Version 2.1.1 fixes security issues in the mobile API: any WordPress account (including a shop customer) could log in to the
+admin API, SQL injection in the order / client / product filters and the delivery address update, and unauthenticated
+device-token endpoints. **Update every installation** with `woocommerce-mobile-admin-api.zip` from this repository.
+Tokens of administrators and shop managers keep working; tokens obtained by other accounts stop working.
+Push notifications need the Pinta push-service key: define `WMA_PINTA_API_KEY` in `wp-config.php` (contact Pinta Web Ware).
+
 ﻿# Installation Instructions:
 
 1. Download plugin from github by [link](https://github.com/pintawebware/woocomerce-mobile-admin/releases/download/2.0/woocommerce-mobile-admin-api.zip)

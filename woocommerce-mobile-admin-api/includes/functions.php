@@ -3,8 +3,12 @@ if ( ! function_exists( 'get_home_path' ) ) {
     include_once ABSPATH . '/wp-admin/includes/file.php';
 }
 require_once(get_home_path() . "wp-includes/pluggable.php");
-require_once(get_home_path() . "wp-includes/class-phpmailer.php");
-include_once(WOOCOMMERCE_PINTA_DIR . 'includes/FunctionsClass.php');
+if (version_compare(get_bloginfo('version'), '5.5.0', '>=')) {
+    require_once(get_home_path() . "wp-includes/PHPMailer/PHPMailer.php");
+} else {
+    require_once(get_home_path() . "wp-includes/class-phpmailer.php");
+}
+include_once(WOOCOMMERCE_PINTA_DIR . 'includes/WMA_FunctionsClass.php');
 
 function wma_filterNull($param, $default = 0)
 {
@@ -29,33 +33,7 @@ function wma_get_order_statuses()
     return $statuses_arr;
 }
 
-//add_action('phpmailer_init', 'send_smtp_email');
-//function send_smtp_email($phpmailer)
-//{
-//    // Define that we are sending with SMTP
-//    $phpmailer->isSMTP();
-//
-//    // The hostname of the mail server
-//    $phpmailer->Host = "smtp.yandex.ru";
-//
-//    // Use SMTP authentication (true|false)
-//    $phpmailer->SMTPAuth = true;
-//
-//    // SMTP port number - likely to be 25, 465 or 587
-//    $phpmailer->Port = "465";
-//
-//    // Username to use for SMTP authentication
-//    $phpmailer->Username = "vikulya.grishko@yandex.ru";
-//    $phpmailer->From = "vikulya.grishko@yandex.ru"; // должен соответствовать  $phpmailer->Username
-//
-//    $phpmailer->FromName = get_site_option('site_name') ? get_site_option('site_name') : "Victoria";
-//
-//    // Password to use for SMTP authentication
-//    $phpmailer->Password = "05052011r";
-//
-//    // The encryption system to use - ssl (deprecated) or tls
-//    $phpmailer->SMTPSecure = "ssl";
-//}
+
 
 function wma_changeOrderStatus($orderID = 0, $statusID = 0, $comment = '', $inform = false, $lang )
 {
@@ -108,70 +86,160 @@ function wma_changeOrderStatus($orderID = 0, $statusID = 0, $comment = '', $info
     return true;
 }
 
-
-do_action( 'woocommerce_new_order', $order_id );// define the woocommerce_new_order callback
-function action_woocommerce_new_order( $order_id ) {
+function action_woocommerce_new_order( $order_id, $order ) {
 
     $funclass = new WMAFunctionsClass();
-    $post_object = $funclass->getOrders($order_id);
-    if ($post_object):
-    $msg['ios'] = [
-        'body'       => $post_object['total'],
-        'title'      => "http://" . $_SERVER['HTTP_HOST'],
-        'vibrate'    => 1,
-        'sound'      => 1,
-        'badge'      => 1,
-        'priority'   => 'high',
-        'new_order'  => [
-            'order_id'      => $order_id,
-            'total'         => $post_object['total'],
-            'currency_code' => $post_object['currency_code'],
-            'site_url'      => "http://" . $_SERVER['HTTP_HOST'],
-        ],
-        'event_type' => 'new_order'
-    ];
+    // $post_object = $funclass->getOrders($order_id);
 
-    $msg['android'] = [
-        'new_order'  => [
-            'order_id'      => $order_id,
-            'total'         => $post_object['total'],
-            'currency_code' => $post_object['currency_code'],
-            'site_url'      => "http://" . $_SERVER['HTTP_HOST'],
-        ],
-        'event_type' => 'new_order'
-    ];
+    $devices = $funclass->getUserDevices();
+    $access_token = $funclass->getAccessToken();
 
-    $devices = $funclass->getAllUserDevices(); # отправляем на все девайсы????
+    if ($order && $devices && $access_token) {
+        $msg_data = [
+            'action' => 'new_order',
+            'body' => 'You have a new order! ' . $order->get_total(),
+            'data' => [
+                'order_id'      => $order_id,
+                'total'         => $order->get_total(),
+                'currency_code' => $order->get_currency(),
+                'site_url'      => get_site_url()
+            ]
+        ];
+        
+        $msg_ios = $funclass->createMessageIos($msg_data);
+        $msg_android = $funclass->createMessageAndroid($msg_data);
 
-    if ($devices):
-        $ids = [];
-    foreach ( $devices as  $dev ):
-        $ids[$dev['os_type']][] = $dev['device_token'];
-    endforeach;
-        if ($ids):
-        foreach ( $ids as  $key => $dev ):
-            if ( $key == 'android' ) {
-                if (array_key_exists($key, $msg)):
-                    $funclass->sendCurl( [
-                        'registration_ids' => $ids[$key],
-                        'data'             => $msg[$key],
-                    ] );
-                endif;;
-            } else {
-                if (array_key_exists($key, $msg)):
-                    $funclass->sendCurl( [
-                        'registration_ids' => $ids[$key],
-                        'notification'     => $msg[$key],
-                    ] );
-                endif;;
-            }
-        endforeach;
-        endif;
-    endif;
-    endif;
-
+        foreach ($devices as $device) {
+            $fields = ['message' => $device['device_platform'] == 'ios' ? $msg_ios : $msg_android];
+            $fields['message']['token'] = $device['device_token'];
+            $funclass->sendCurl($fields, $access_token);
+        }
+    }
 };
 
 // add the action
-add_action( 'woocommerce_new_order', 'action_woocommerce_new_order', 10, 1 );
+add_action( 'woocommerce_new_order', 'action_woocommerce_new_order', 10, 2 );
 
+add_filter( 'plugin_action_links', 'wp_ma_plugin_action_links', 10, 2 );
+function wp_ma_plugin_action_links( $links, $file ) {
+	if ( $file != 'woocommerce-mobile-admin-api/woocommerce-mobile-admin-api.php' ) {
+		return $links;
+	}
+
+	$settings_link = $settings_link = '<a href="admin.php?page=wc_mobile_admin_api_settings">' . __( 'Devices', 'woocommerce-mobile-admin-api' ) . '</a>';
+
+	array_unshift( $links, $settings_link );
+
+	return $links;
+}
+
+add_action('admin_menu', 'wp_ma_add_admin_menu', 100);
+function wp_ma_add_admin_menu() {
+    // Check user permissions before adding the page
+    if (current_user_can('manage_options')) {
+        add_submenu_page(
+            'woocommerce', // Parent menu WooCommerce
+            'Mobile Admin API Devices', // Page title
+            'Mobile Admin API Devices', // Menu title
+            'manage_options', // Required capability
+            'wc_mobile_admin_api_settings', // Page slug
+            'wp_ma_settings_page' // Function to display content
+        );
+    }
+}
+
+add_action('admin_init', 'wp_ma_register_settings');
+function wp_ma_register_settings() {
+    register_setting('wp_ma_settings_group', 'wp_ma_setting_option');
+}
+
+function wp_ma_settings_page() {
+    // Check user permissions when displaying the page
+    if (!current_user_can('manage_options')) {
+        wp_die(__('You do not have sufficient permissions to access this page.'));
+    }
+
+    $funclass = new WMAFunctionsClass();
+    $devices = $funclass->getUserDevices();
+
+    ?>
+    <div id="mobile-admin-api" class="wrap">
+        <h1><?php esc_html_e('WooCommerce Mobile Admin API Devices', 'woocommerce-mobile-admin-api'); ?></h1>
+            <div class="notice is-dismissible updated d_none deleted">
+                <p>
+                    <?php esc_html_e('Device has been deleted!', 'woocommerce-mobile-admin-api'); ?>
+                </p>    
+                <button type="button" class="notice-dismiss">
+                    <span class="screen-reader-text"></span>
+                </button>
+            </div>
+            <div class="notice is-dismissible notice-error updated d_none not_deleted">
+                <p>
+                    <?php esc_html_e('Device has not been deleted!', 'woocommerce-mobile-admin-api'); ?>
+                </p>    
+                <button type="button" class="notice-dismiss">
+                    <span class="screen-reader-text"></span>
+                </button>
+            </div>
+        <table>
+            <thead>
+                <tr>
+                    <td class="w-30"><?php esc_html_e('Device model', 'woocommerce-mobile-admin-api'); ?></td>
+                    <td class="w-30"><?php esc_html_e('Device os', 'woocommerce-mobile-admin-api'); ?></td>
+                    <td class="w-20"><?php esc_html_e('Created at', 'woocommerce-mobile-admin-api'); ?></td>
+                    <td class="w-20"><?php esc_html_e('Delete', 'woocommerce-mobile-admin-api'); ?></td>
+                </tr>
+            </thead>
+            <tbody>
+            <?php if ($devices) { ?>
+                <?php foreach ($devices as $device) { ?>
+                <tr>
+                    <td><?php echo $device['device_model']; ?></td>
+                    <td><?php echo $device['device_platform']; ?></td>
+                    <td><?php echo $device['created_at']; ?></td>
+                    <td>
+                        <button type="button" class="button button-danger delete" data-device_id="<?php echo esc_attr($device['device_id']); ?>">
+                            <img class="trash" src="<?php echo plugins_url('img/trash-can-regular.svg', __FILE__); ?>">
+                        </button>
+                        <img class="spinner-img d_none" src="<?php echo plugins_url('img/spinner.gif', __FILE__); ?>">
+                    </td>
+                </tr>
+                <?php } ?>
+            <?php } ?>
+            </tbody>
+        </table>
+    </div>
+    <?php
+}
+
+add_action('admin_enqueue_scripts', 'wp_ma_enqueue_admin_styles_scripts');
+function wp_ma_enqueue_admin_styles_scripts($hook) {
+    if ($hook !== 'woocommerce_page_wc_mobile_admin_api_settings') {
+        return;
+    }
+
+    wp_enqueue_style('wp-ma-admin-style', plugin_dir_url(__FILE__) . 'css/admin-style.css');
+    wp_enqueue_script('wp-ma-admin-script', plugin_dir_url(__FILE__) . 'js/admin-script.js', array('jquery'), null, true);
+
+    wp_localize_script('wp-ma-admin-script', 'wpMaAjax', array(
+        'ajax_url' => admin_url('admin-ajax.php'),
+        'nonce'    => wp_create_nonce('wp_ma_nonce')
+    ));
+}
+
+add_action('wp_ajax_delete_device', 'wp_ma_delete_device');
+function wp_ma_delete_device() {
+    // admin screen only: no anonymous hook, and the caller must be able to manage the shop
+    if (!current_user_can('manage_woocommerce') || !check_ajax_referer('wp_ma_nonce', '_ajax_nonce', false) || empty($_POST['device_id']) || !is_scalar($_POST['device_id'])) {
+        wp_send_json_error();
+    }
+
+    $device_id = rawurlencode((string) $_POST['device_id']);
+
+    $funclass = new WMAFunctionsClass();
+    if ($funclass->deleteDevice($device_id)) {
+        wp_send_json_success();
+    } else {
+        wp_send_json_error();
+    }
+}
